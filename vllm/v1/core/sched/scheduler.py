@@ -492,6 +492,7 @@ class Scheduler(SchedulerInterface):
         self._kv_fetch_counts: dict[str, int] = dict.fromkeys(KV_FETCH_STAGES, 0)
         self._aborted_kv_loads: set[str] = set()
         self.adaptive_prefill: AdaptivePrefillController | None = None
+        self._adaptive_prefills_overlapped_by_shorts: set[str] = set()
         if self.scheduler_config.adaptive_prefill:
             if (
                 not self.scheduler_config.enable_chunked_prefill
@@ -781,14 +782,29 @@ class Scheduler(SchedulerInterface):
                 for r in self.requests.values()
                 if r.num_computed_tokens < r.num_tokens - 1
             }
+            short_requests_present = any(
+                request.num_prompt_tokens <= 512 for request in self.requests.values()
+            )
+            self._adaptive_prefills_overlapped_by_shorts.intersection_update(
+                prefill_ids
+            )
+            if short_requests_present:
+                self._adaptive_prefills_overlapped_by_shorts.update(
+                    request.request_id
+                    for request in self.requests.values()
+                    if request.num_prompt_tokens > 512
+                    and request.request_id in prefill_ids
+                )
             adaptive_budget = self.adaptive_prefill.begin(
                 scheduled_timestamp,
                 sum(r.request_id not in prefill_ids for r in self.running),
                 token_budget,
                 prefill_ids,
                 running_prefill_ids={r.request_id for r in self.running},
-                allow_drain_recovery=all(
-                    request.num_prompt_tokens > 512 for request in self.requests.values()
+                allow_drain_recovery=not short_requests_present,
+                shorts_drained=(
+                    bool(prefill_ids)
+                    and prefill_ids.issubset(self._adaptive_prefills_overlapped_by_shorts)
                 ),
             )
             # Keep decode first; rotate partial prompts by last progress.

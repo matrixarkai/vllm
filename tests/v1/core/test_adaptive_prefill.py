@@ -27,6 +27,16 @@ class TestAdaptivePrefill(unittest.TestCase):
         bounded = controller.begin(2, 0, 64, {"long"}, allow_drain_recovery=True)
         self.assertEqual(bounded.limit("long", 2048, 0), 64)
 
+    def test_larger_fixed_overhead_grant_only_after_short_overlap_drains(self):
+        controller = AdaptivePrefillController(target_ms=200, token_ms=0.7)
+        controller.step_ms = 271
+        budget = controller.begin(
+            0, 0, 2048, {"long"}, allow_drain_recovery=True, shorts_drained=True
+        )
+        self.assertEqual(budget.limit("long", 2048, 0), 1536)
+        short_present = controller.begin(1, 0, 2048, {"long"}, shorts_drained=True)
+        self.assertEqual(short_present.drain_grant_tokens, 0)
+
     def test_scaled_overhead_probe_does_not_chain_behind_another_probe(self):
         controller = AdaptivePrefillController(target_ms=200, token_ms=1.33)
         controller.step_ms = 117.94

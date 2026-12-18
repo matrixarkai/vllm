@@ -16,6 +16,7 @@ from statistics import median
 # per-token estimate. Timing still drives step backoff for these batches.
 _MIN_PREFILL_SAMPLE_UNITS = 64
 _ABSOLUTE_DRAIN_GRANT_TOKENS = 1024
+_POST_SHORT_DRAIN_GRANT_TOKENS = 1536
 _SCALED_DRAIN_PROBE_TOKENS = 128
 _SMALL_DRAIN_STEPS_BEFORE_PROBE = 6
 
@@ -130,6 +131,7 @@ class AdaptivePrefillController:
         *,
         running_prefill_ids: set[str] | None = None,
         allow_drain_recovery: bool = False,
+        shorts_drained: bool = False,
     ) -> PrefillBudget:
         self.last_progress = {
             rid: self.last_progress.get(rid, now) for rid in prefill_ids
@@ -205,7 +207,11 @@ class AdaptivePrefillController:
             allowance = 0.0
             aged = frozenset()
             if not self.pending:
-                drain_grant_tokens = _ABSOLUTE_DRAIN_GRANT_TOKENS
+                drain_grant_tokens = (
+                    _POST_SHORT_DRAIN_GRANT_TOKENS
+                    if shorts_drained
+                    else _ABSOLUTE_DRAIN_GRANT_TOKENS
+                )
         elif scaled_overhead and len(self.pending) < 2:
             prior = next(iter(self.pending.values()), None)
             if prior is None or (
